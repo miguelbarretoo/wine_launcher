@@ -24,13 +24,24 @@ if [ -z "$GAME_NAME" ]; then
 fi
 echo ""
 echo "Executables found:"
-find "$GAME_DIR" -maxdepth 1 -iname "*.exe" -printf " - %f\n"
+find "$GAME_DIR" -type f -iname "*.exe" -printf " - %P\n"
 echo ""
 read -p "Executable name (.exe): " GAME_EXE
 if [ -z "$GAME_EXE" ]; then
     echo "Invalid executable!"
     exit 1
 fi
+if [[ "$GAME_EXE" = /* ]]; then
+    GAME_EXE_PATH="$GAME_EXE"
+else
+    GAME_EXE_PATH="$GAME_DIR/$GAME_EXE"
+fi
+if [ ! -f "$GAME_EXE_PATH" ]; then
+    echo "Executable not found: $GAME_EXE"
+    exit 1
+fi
+GAME_EXE_PATH="$(realpath "$GAME_EXE_PATH")"
+GAME_EXE_DIR="$(dirname "$GAME_EXE_PATH")"
 PREFIX="$SCRIPT_DIR/.tools/prefix"
 LAUNCHER="$GAME_DIR/run.sh"
 DESKTOP="$HOME/.local/share/applications/$GAME_ID.desktop"
@@ -94,6 +105,17 @@ if ! prefix_is_valid; then
     fi
     echo "Prefix created."
     echo ""
+fi
+# install the complete bundled DXVK directory beside the selected executable
+DXVK_DIR="$SCRIPT_DIR/dxvk"
+if [ ! -d "$DXVK_DIR" ]; then
+    echo "DXVK directory not found: $DXVK_DIR"
+    exit 1
+fi
+echo "Copying DXVK DLLs to: $GAME_EXE_DIR"
+if ! cp -av "$DXVK_DIR/." "$GAME_EXE_DIR/"; then
+    echo "Failed to copy DXVK files."
+    exit 1
 fi
 # create launcher
 cat > "$LAUNCHER" <<EOF
