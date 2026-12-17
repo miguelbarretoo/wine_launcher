@@ -34,19 +34,64 @@ fi
 PREFIX="$SCRIPT_DIR/.tools/prefix"
 LAUNCHER="$GAME_DIR/run.sh"
 DESKTOP="$HOME/.local/share/applications/$GAME_ID.desktop"
-WINE="$SCRIPT_DIR/.tools/wine/Wine-GE-latest/bin/wine"
+WINE64="$SCRIPT_DIR/.tools/wine/Wine-GE-latest/bin/wine64"
+WINEBOOT="$SCRIPT_DIR/.tools/wine/Wine-GE-latest/bin/wineboot"
+WINESERVER="$SCRIPT_DIR/.tools/wine/Wine-GE-latest/bin/wineserver"
+PREFIX_TIMEOUT=120
+
+prefix_is_valid() {
+    [ -d "$PREFIX/drive_c/windows" ] &&
+    [ -d "$PREFIX/dosdevices" ] &&
+    [ -s "$PREFIX/system.reg" ] &&
+    [ -s "$PREFIX/user.reg" ] &&
+    [ -s "$PREFIX/drive_c/windows/system32/kernel32.dll" ] &&
+    (
+        [ -s "$PREFIX/drive_c/windows/syswow64/kernel32.dll" ] ||
+        {
+            # Wine can use the legacy syswow64 layout or the newer WoW64-in-system32 layout.
+            [ -s "$PREFIX/drive_c/windows/system32/wow64.dll" ] &&
+            [ -s "$PREFIX/drive_c/windows/system32/wow64cpu.dll" ] &&
+            [ -s "$PREFIX/drive_c/windows/system32/wow64win.dll" ]
+        }
+    )
+}
+
 echo ""
 echo "Creating:"
 echo "Name: $GAME_NAME"
 echo "ID: $GAME_ID"
 echo "EXE: $GAME_EXE"
 echo ""
-# first run: create the prefix if it doesn't exist yet
-if [ ! -d "$PREFIX" ]; then
-    echo "Prefix not found, creating a new one at:"
+# first run: create or repair an incomplete prefix
+if ! prefix_is_valid; then
+    echo "Prefix missing or incomplete, initializing at:"
     echo "$PREFIX"
+    if [ -e "$PREFIX" ]; then
+        PREFIX_BACKUP="$PREFIX.incomplete.$(date +%s)"
+        if ! mv "$PREFIX" "$PREFIX_BACKUP"; then
+            echo "Could not move the incomplete Wine prefix out of the way."
+            exit 1
+        fi
+        echo "Incomplete prefix moved to: $PREFIX_BACKUP"
+    fi
     mkdir -p "$PREFIX"
-    WINEPREFIX="$PREFIX" "$WINE" wineboot --init
+    WINEBOOT_STATUS=0
+    # shortcut: wineboot can wait forever after writing a usable prefix; the smoke test decides whether to continue.
+    WINELOADER="$WINE64" WINEPREFIX="$PREFIX" timeout --foreground "$PREFIX_TIMEOUT" "$WINEBOOT" --init || WINEBOOT_STATUS=$?
+    if [ "$WINEBOOT_STATUS" -ne 0 ]; then
+        WINEPREFIX="$PREFIX" "$WINESERVER" -k >/dev/null 2>&1 || true
+    fi
+    if ! prefix_is_valid; then
+        echo "Failed to initialize the Wine prefix (status $WINEBOOT_STATUS)."
+        exit 1
+    fi
+    if ! WINEDEBUG=-all WINEPREFIX="$PREFIX" timeout --foreground 15 "$WINE64" cmd /c exit >/dev/null 2>&1; then
+        echo "Wine prefix files exist, but Wine could not run cmd.exe."
+        exit 1
+    fi
+    if [ "$WINEBOOT_STATUS" -ne 0 ]; then
+        echo "wineboot did not exit cleanly, but the prefix passed the runtime check."
+    fi
     echo "Prefix created."
     echo ""
 fi
@@ -58,7 +103,7 @@ cd "\$GAME_DIR" || exit 1
 gamemoderun env \\
 WINEDLLOVERRIDES="d3d11,dxgi=n" \\
 WINEPREFIX="$PREFIX" \\
-"$WINE" "$GAME_EXE"
+"$WINE64" "$GAME_EXE"
 EOF
 chmod +x "$LAUNCHER"
 # create shortcut
